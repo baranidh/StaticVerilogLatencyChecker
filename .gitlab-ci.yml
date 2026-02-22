@@ -1,0 +1,64 @@
+# .gitlab-ci.yml
+# ---------------------------------------------------------------------------
+# Static Verilog Latency Checker — GitLab CI Pipeline
+#
+# This job runs on every Merge Request pipeline.  It exits with code 1 if any
+# latency rule defined in latency_rules.yaml is violated, blocking the MR.
+# ---------------------------------------------------------------------------
+
+stages:
+  - lint
+  - latency_check
+
+# ---------------------------------------------------------------------------
+# Latency check job
+# ---------------------------------------------------------------------------
+verilog_latency_check:
+  stage: latency_check
+  image: python:3.11-slim
+
+  # Cache pip packages across runs to speed up subsequent pipelines.
+  cache:
+    key: "$CI_COMMIT_REF_SLUG-pip"
+    paths:
+      - .pip_cache/
+
+  before_script:
+    # Pin setuptools to a version compatible with pyverilog's legacy setup.py
+    - pip install --cache-dir .pip_cache "setuptools==65.5.0"
+    - pip install --cache-dir .pip_cache -r requirements.txt
+
+  script:
+    # --verbose prints signal graph info for each module.
+    # Remove --verbose for quieter output in production pipelines.
+    - python checker.py --config latency_rules.yaml --verbose
+
+  # Run on merge-request pipelines and also on pushes to the main branch so
+  # that the main branch never contains a latency regression.
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+
+  # Artifacts: always keep the job log so engineers can inspect failures.
+  artifacts:
+    when: always
+    expire_in: 7 days
+
+# ---------------------------------------------------------------------------
+# (Optional) Python lint job — keeps the checker code clean.
+# Remove this job if you do not want to enforce Python style in CI.
+# ---------------------------------------------------------------------------
+python_lint:
+  stage: lint
+  image: python:3.11-slim
+  allow_failure: true          # linting is advisory; latency check is the gate
+
+  before_script:
+    - pip install flake8
+
+  script:
+    - flake8 checker.py latency_checker/ --max-line-length=100
+
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
